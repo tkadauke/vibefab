@@ -188,6 +188,10 @@ def los(pid, wunsch='', plan=''):
             return False
     idee, vorher = K._idee(pid), hinweis(pid)
     worte = 'SEINE WORTE:\n' + (idee[:5000] or wunsch)
+    import werkstatt_plan
+    frueher = werkstatt_plan.bisher_text(werkstatt_plan._load(pid))
+    if frueher:
+        worte += '\n\n' + frueher
     if wunsch and idee:
         worte += '\n\nDAS SOLL JETZT ANDERS SEIN:\n' + str(wunsch)[:1500]
     if vorher and (wunsch or plan):

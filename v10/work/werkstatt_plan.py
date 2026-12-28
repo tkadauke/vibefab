@@ -325,12 +325,12 @@ def _claude(text, bilder, lauf=None):
     raise RuntimeError('Der Plan kam nicht zustande. ' + (grund or 'Nochmal versuchen.'))
 
 
-def ablegen(pid, plan, wunsch='', dateien=(), seit=0, von=None, dauer=0):
-    """A new version of the plan -> its number. von: who wrote it, when it was not thought through here (a thread of the user's: werkstatt_mcp)"""
+def ablegen(pid, plan, wunsch='', dateien=(), seit=0, von=None, dauer=0, neu=False):
+    """A new version of the plan -> its number. von: who wrote it, when it was not thought through here (a thread of the user's: werkstatt_mcp); neu: begun anew, not changed"""
     with _lock:
         d = _load(pid)
         n = (d['versionen'][-1]['n'] + 1) if d['versionen'] else 1
-        d['versionen'].append(dict(n=n, t=round(time.time()), wunsch=wunsch, dateien=list(dateien), plan=plan, **({'von': von} if von else {}), **({'dauer': round(dauer)} if dauer else {})))
+        d['versionen'].append(dict(n=n, t=round(time.time()), wunsch=wunsch, dateien=list(dateien), plan=plan, **({'von': von} if von else {}), **({'dauer': round(dauer)} if dauer else {}), **({'neu': True} if neu else {})))
         d['versionen'] = d['versionen'][-25:]
         d['auswahl'] = {k: x for k, x in (d.get('auswahl') or {}).items() if x['t'] > seit}          # (What the user answered meanwhile stays.)
         d.pop('fehler', None)
@@ -339,6 +339,23 @@ def ablegen(pid, plan, wunsch='', dateien=(), seit=0, von=None, dauer=0):
     with P.database() as db:
         P.retitle(db, pid, plan.get('titel'), plan=not cad.rev(db, pid)[0])          # (Never under the user's own name, nor once files carry it.)
     return n
+
+
+def bisher(d, hoch=12):
+    """the user's changes since the plan was last begun anew, oldest first. Each one still holds where a later one says nothing else: a fresh Claude
+    reads only what it is given, and the plan alone did not keep them (in one project, landscape was asked for in the third version and lost by the sixth)"""
+    vs = list(d.get('versionen') or [])
+    for i in range(len(vs) - 1, -1, -1):
+        if vs[i].get('neu'):
+            vs = vs[i:]
+            break
+    return [str(v.get('wunsch') or '').strip()[:700] for v in vs if str(v.get('wunsch') or '').strip()][-hoch:]
+
+
+def bisher_text(d):
+    """the same for a prompt, or ''"""
+    l = bisher(d)
+    return 'WAS ER VORHER SCHON GEÄNDERT HAT (älteste zuerst; jede Änderung gilt weiter, solange eine spätere nichts anderes sagt):\n' + '\n'.join('- ' + w.replace('\n', ' / ') for w in l) if l else ''
 
 
 def _nimm(pid):
@@ -478,9 +495,11 @@ def _einmal(pid, wunsch, dateien, neu, seit=0):
     if text:
         teile.append('SEINE DATEIEN (Bilder oben):\n' + text)
     if alt:
+        teile.append(bisher_text(d))
         teile.append('DER BISHERIGE PLAN:\n' + json.dumps(alt, ensure_ascii=False))
         teile.append('SEINE ÄNDERUNG:\n' + (wunsch or 'Nimm auf, was der Anhang zeigt.') +
                      '\n\nDenke den Plan damit neu durch: ändere alles, was daraus folgt, auch an anderen Stellen, und lass den Rest, wie er ist. '
+                     'Was er vorher geändert hat, gilt weiter, wo diese Änderung nichts anderes sagt. '
                      'Beantwortete Fragen und getroffene Entscheidungen gelten: beantwortete Fragen fallen weg. Gib den ganzen Plan zurück.')
     else:
         if wunsch:
@@ -501,9 +520,9 @@ def _einmal(pid, wunsch, dateien, neu, seit=0):
             break
     lauf.pop('passt_an', None)
     _eintragen(pid, plan)
-    n = ablegen(pid, plan, wunsch, [a['name'] for a in anhang] if wunsch or alt else [], seit, dauer=time.time() - beginn)
+    n = ablegen(pid, plan, wunsch, [a['name'] for a in anhang] if wunsch or alt else [], seit, dauer=time.time() - beginn, neu=neu)
+    _skizziere(pid, plan=als_text(plan))          # (now with its parts and sizes, after every version: else the picture is drawn from the newest words alone and goes its own way)
     if n == 1:
-        _skizziere(pid, plan=als_text(plan))          # (now with its parts and sizes)
         import werkstatt_einkauf
         werkstatt_einkauf.fertig(pid)          # ("von Anfang an hinterfragen": is the whole thing for sale?)
 
